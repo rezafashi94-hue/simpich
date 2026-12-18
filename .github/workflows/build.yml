@@ -67,6 +67,6 @@ jobs:
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: simpich-assistant-debug-apk
+          name: simpich-assistant-apk
           path: simpich-assistant/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
