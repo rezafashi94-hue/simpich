@@ -25,9 +25,17 @@ jobs:
           pwd
           ls -la
           if [ ! -f package.json ]; then
+            for z in *.zip; do
+              if [ -f "$z" ]; then
+                echo "Unzipping $z"
+                unzip -o -q "$z" -x ".github/*"
+              fi
+            done
+          fi
+          if [ ! -f package.json ]; then
             f=$(find . -maxdepth 3 -name capacitor.config.json -not -path "*/node_modules/*" | head -1)
             if [ -z "$f" ]; then
-              echo "ERROR: project files not found. Upload package.json, capacitor.config.json, www, scripts, resources, build.sh"
+              echo "ERROR: project files not found."
               exit 1
             fi
             d=$(dirname "$f")
