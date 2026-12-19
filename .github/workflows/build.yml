@@ -2,71 +2,72 @@ name: Build Android APK
 
 on:
   push:
-    branches: ["main", "master"]
-    paths:
-      - "simpich-assistant/**"
-      - ".github/workflows/build-apk.yml"
-  pull_request:
-    branches: ["main", "master"]
-    paths:
-      - "simpich-assistant/**"
+    branches: [main, master]
+    tags: ['v*']
   workflow_dispatch:
 
-concurrency:
-  group: build-apk-${{ github.ref }}
-  cancel-in-progress: true
-
-defaults:
-  run:
-    working-directory: simpich-assistant
+permissions:
+  contents: write
 
 jobs:
-  build:
+  apk:
     runs-on: ubuntu-latest
-
+    env:
+      KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: "20"
-          cache: "npm"
-          cache-dependency-path: simpich-assistant/package-lock.json
-
-      - name: Setup Java (JDK 17)
-        uses: actions/setup-java@v4
+          node-version: 20
+      - uses: actions/setup-java@v4
         with:
-          distribution: "temurin"
-          java-version: "17"
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
+          distribution: temurin
+          java-version: 17
       - name: Install dependencies
+        run: npm install
+      - name: Check JavaScript files
+        run: bash build.sh
+      - name: Add Android platform
+        run: npx cap add android
+      - name: Prepare signing key (only if secrets exist)
         run: |
-          if [ -f package-lock.json ]; then
-            npm ci
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "SIGNED=yes" >> "$GITHUB_ENV"
           else
-            npm install
+            echo "SIGNED=no" >> "$GITHUB_ENV"
           fi
-
-      - name: Run Android setup script
+      - name: Patch Android project (permissions, icon, signing)
         run: node scripts/android-setup.js
-
-      - name: Sync Capacitor Android project
+      - name: Sync web files into Android project
         run: npx cap sync android
-
-      - name: Build Debug APK
-        working-directory: simpich-assistant/android
+      - name: Build APK
+        working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --stacktrace
-
-      - name: Upload Debug APK
+          if [ "$SIGNED" = "yes" ]; then
+            ./gradlew assembleRelease --no-daemon
+          else
+            ./gradlew assembleDebug --no-daemon
+          fi
+      - name: Collect APK
+        run: |
+          if [ "$SIGNED" = "yes" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk simpich-assistant.apk
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk simpich-assistant.apk
+          fi
+      - name: Upload APK as artifact
         uses: actions/upload-artifact@v4
         with:
           name: simpich-assistant-apk
-          path: simpich-assistant/android/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
+          path: simpich-assistant.apk
+      - name: Attach APK to GitHub Release (only for tags like v1.0.0)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: simpich-assistant.apk
